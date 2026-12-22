@@ -8,13 +8,17 @@ It answers only from facts you give it, it stops before Submit until you allow r
 
 > The CLI messages, reports and logs are currently in **Simplified Chinese**. The setup commands (`init`, `check`) print both languages.
 
+> **This is a modified version of [Maxwell-LuoJY/AutoApply](https://github.com/Maxwell-LuoJY/AutoApply) (MIT License)**, based on commit `e041072`. See [Changes in this version](#changes-in-this-version).
+
 ---
 
 ## Contents
 
+- [Quick start](#quick-start)
 - [What it does](#what-it-does)
 - [Supported application systems](#supported-application-systems)
 - [Requirements](#requirements)
+- [What you need to add](#what-you-need-to-add)
 - [Setup, option A: let an agent set it up](#setup-option-a-let-an-agent-set-it-up)
 - [Setup, option B: manual install](#setup-option-b-manual-install)
 - [Configuration files](#configuration-files)
@@ -23,9 +27,26 @@ It answers only from facts you give it, it stops before Submit until you allow r
 - [Output](#output)
 - [How it works](#how-it-works)
 - [Limits](#limits)
+- [Known issues](#known-issues)
 - [Responsible use](#responsible-use)
 - [Development](#development)
+- [Changes in this version](#changes-in-this-version)
 - [License](#license)
+
+## Quick start
+
+```bash
+git clone https://github.com/EASONHUANG822/AutoApply.git
+cd AutoApply
+uv sync --extra dev && uv run playwright install chromium
+uv run jobagent init                          # creates your own config files
+# Add your resume, profile, answers and LLM key (see "What you need to add"), then:
+uv run jobagent check --llm                   # fix every ❌
+uv run jobagent run --limit 10                # fetch postings and screen 10
+uv run jobagent apply --dry-run --target 2    # fill 2 applications, stop before Submit
+```
+
+Check every value in `reviews/<date>.md` before you decide to submit anything. With Claude Code, open it in this folder and say "Set up AutoApply for me, dry runs only."
 
 ## What it does
 
@@ -59,12 +80,35 @@ It answers only from facts you give it, it stops before Submit until you allow r
 - Optional: a **Gmail** address with an [app password](https://support.google.com/accounts/answer/185833), for verification codes and confirmation emails.
 - Optional: an email and password to use for **Workday** accounts.
 
+## What you need to add
+
+The repo holds only code and templates. You add the items below yourself. They are all git-ignored.
+
+| What | Where | Required? | Notes |
+|---|---|---|---|
+| Resume (PDF) | `materials/`, with its path under `resumes` in `profile.yaml` | yes | Every job and school needs start and end months, or the structured parse fails. |
+| Your facts | `config/profile.yaml` | yes | Remove everything from the example applicant, Alex Rivera. Don't leave work authorization blank: a blank counts as No. |
+| Fixed answers | `config/answers.yaml` | yes | Rewrite work authorization, sponsorship, driver's license and so on for your own case. |
+| Settings | `config/settings.yaml` | yes | Term, time zone, daily caps, companies you already applied to. Keep `mode: dry_run` at first. |
+| LLM key, URL and model | `.env` | yes | Your provider bills you by usage. |
+| Workday email and password | `credentials.txt` | for Workday | Use the same email as `contact.email` in `profile.yaml`, and a password you use nowhere else. |
+| Gmail app password | `.env` | no | Without it, you handle emailed codes and Workday activation emails yourself. |
+
+This version adds a few optional settings. They do nothing until you set them:
+
+| Setting | File | When to use it |
+|---|---|---|
+| `education[].field_alternatives` | `profile.yaml` | Which majors to pick, in order, when a list doesn't have yours. |
+| `defaults.how_did_you_hear_options` | `profile.yaml` | The only answers allowed for "How did you hear about us?" |
+| `requires_sponsorship_now`, `requires_sponsorship_undated`, `ask_future_sponsorship` | `work_authorization` in `profile.yaml` | Your sponsorship answers differ for now and later, or you want to answer the future ones yourself. |
+| `applying.workday_skills` | `settings.yaml` | You want your resume skills added to Workday's skills box. |
+
 ## Setup, option A: let an agent set it up
 
-The repo includes [`AGENTS.md`](AGENTS.md), a step-by-step setup guide written for coding agents. Claude Code reads it through `CLAUDE.md`. Codex, Cursor and other agents that follow the `AGENTS.md` convention read it directly. For any other agent, point it at the file.
+The repo includes [`AGENTS.md`](AGENTS.md), a step-by-step setup guide written for coding agents. Claude Code reads it through [`CLAUDE.md`](CLAUDE.md), which also covers this version's usage and known issues. Codex, Cursor and other agents that follow the `AGENTS.md` convention read it directly. For any other agent, point it at the file.
 
 ```bash
-git clone https://github.com/Maxwell-LuoJY/AutoApply.git
+git clone https://github.com/EASONHUANG822/AutoApply.git
 cd AutoApply
 claude        # or: codex, cursor, gemini, ...
 ```
@@ -88,7 +132,7 @@ The agent keeps `applying.mode: dry_run`. Real submissions and the daily schedul
 ## Setup, option B: manual install
 
 ```bash
-git clone https://github.com/Maxwell-LuoJY/AutoApply.git
+git clone https://github.com/EASONHUANG822/AutoApply.git
 cd AutoApply
 uv sync --extra dev                  # dependencies
 uv run playwright install chromium   # browser used for applying
@@ -100,7 +144,7 @@ Then:
 1. **Resume.** Put your resume in `materials/`. Set the paths under `resumes:` in `config/profile.yaml`.
    - `SDE` is used for software roles.
    - `AIE` is used for AI, ML, data, analyst and consulting roles.
-   - If you have only one resume, delete the `AIE` entry.
+   - If you have only one resume, delete the `AIE` entry; both kinds of role will use it.
 2. **Profile.** Fill in `config/profile.yaml`: name, contact details, education (most recent first, with `level`), availability, work authorization, self-identification answers and defaults. Every comment explains how the field is used.
 3. **Answers.** Go through `config/answers.yaml`. It holds regex → answer pairs for common extra questions. Its work-authorization part is an example for one particular case, so change it to match your own status.
 4. **Settings.** Check `config/settings.yaml`:
@@ -116,6 +160,7 @@ Then:
    ```bash
    uv run jobagent check --llm --mail   # ✅ / ⚠️ / ❌ for every part of the setup
    uv run jobagent resume parse         # optional: resume → config/resumes/*.yaml (review it)
+   uv run jobagent resume parse --kind AIE   # run this too if you have only one resume
    ```
 8. **Dry run.** Fill a couple of applications without submitting:
    ```bash
@@ -223,6 +268,24 @@ sources/ (Simplify, SpeedyApply) ─▶ rules.py (hard filters) ─▶ screen.py
 - The LLM can be wrong. The audit catches most mistakes, but read `reviews/` in your first runs.
 - CLI output and reports are in Chinese for now.
 
+## Known issues
+
+**What was tested.** This version has only been through dry runs on macOS: two Greenhouse forms and one Workday form, all stopped before Submit. Real submissions, Ashby, Lever, Linux and the daily schedule haven't been tested with it. "Submits end to end" in the table above comes from the original project.
+
+| Issue | What to do |
+|---|---|
+| With one resume, `resume parse` writes only `SDE.yaml`. Data and analyst jobs use `AIE.yaml`; without it, extra entries from Workday's own resume parsing aren't removed. | Also run `uv run jobagent resume parse --kind AIE`. |
+| The parse fails and saves nothing if a job or school on the resume has no dates. | Add the months to the resume and parse again. |
+| The LLM endpoint must support `response_format: json_object` and `max_completion_tokens`. When we tried Anthropic's OpenAI-compatible endpoint, it didn't accept `json_object`. | Use another endpoint. If only `max_completion_tokens` is the problem, change `src/jobagent/llm.py`. |
+| With some models, the first request of each run gets a 400 because they reject `temperature: 0`. | Ignore it. The program changes the setting and retries. |
+| Some Workday sites don't return the job description, or answer 429 (too many requests). | Don't keep retrying. Open the link and apply yourself. |
+| A Workday dry run needs `--allow-accounts`. It **really registers an account** and leaves a draft and your resume on that employer's site; it just doesn't submit. | Add the flag only if you accept that. |
+| `apply --id` skips the `hold_companies` check, and `hold_companies` matches the start of a name, so it can catch similarly named companies. | Before using `--id`, check that you haven't applied already. Write full company names. |
+| The pre-submit audit doesn't check "How did you hear about us?" | Set `how_did_you_hear_options` and look at the answer in `reviews/`. |
+| Workday's Websites, Languages and Certifications sections stay blank. | Fill them in yourself if you need them. |
+| Sponsorship questions are recognized by English keywords, so unusual wording can be misread. | Check this answer in every dry run. |
+| A few defaults still assume a computer science applicant. For example, an AI major falls back to Computer Science. | Set `field_alternatives`. |
+
 ## Responsible use
 
 Every application this tool submits is sent in your name, and you are responsible for it. Before switching to `submit`:
@@ -241,6 +304,18 @@ uv run pytest -q
 ```
 
 Tests run against a fictional applicant in a temporary `JOBAGENT_HOME` (`tests/conftest.py`), so they never touch your config or data. Code lives in `src/jobagent/`; see the module map in [`AGENTS.md`](AGENTS.md).
+
+## Changes in this version
+
+- **Newer OpenAI models**: requests send `max_completion_tokens`, since those models reject `max_tokens`. An endpoint that doesn't know the parameter needs the old one back.
+- **"How did you hear about us"**: `defaults.how_did_you_hear_options` lists the only picks allowed. Workday sub-lists are opened and read to the end; if none is offered, the program stops instead of taking the first option.
+- **Major**: `education[].field_alternatives` gives your own order of substitutes instead of an LLM's "closest" guess.
+- **Bachelor's degree**: picked by the degree in your profile (a B.S. never becomes a Bachelor of Engineering).
+- **Sponsorship**: questions about now or this internship, about the future, and with no time given are told apart, with a setting for each; the program can also stop at the future ones.
+- **Address**: the apartment goes in line 1 when there is no box for it; an independent city's county no longer gets an extra "County".
+- **Skills**: `applying.workday_skills: true` adds each resume skill to Workday's skills box.
+
+Apart from the OpenAI parameter and the bachelor's degree, behaviour stays essentially the same until you set these options. They are described in `config/*.example.yaml`.
 
 ## License
 

@@ -81,7 +81,7 @@ Use this when the user asks to install, set up or configure AutoApply. Work thro
    - Offer to let the user edit these files themselves instead of pasting secrets into chat.
 8. **Verify.**
    - Run `uv run jobagent check --llm`, adding `--mail` if Gmail is set. Fix every ❌; mention the ⚠️ items.
-   - Run `uv run jobagent resume parse`. Show the user `config/resumes/*.yaml` and ask them to confirm it. Only then suggest `applying.structured_resume: true`.
+   - Run `uv run jobagent resume parse`. With only one resume, also run `uv run jobagent resume parse --kind AIE`; otherwise data and analyst jobs have no structured resume. Show the user `config/resumes/*.yaml` and ask them to confirm it. Only then suggest `applying.structured_resume: true`.
 9. **First run, without submitting.**
    - Run `uv run jobagent run --limit 10` and summarize `shortlists/<today>.md`.
    - Then run `uv run jobagent apply --dry-run --target 2`.

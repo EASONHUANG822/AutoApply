@@ -8,13 +8,17 @@
 
 > 目前命令行输出、报告和日志都是**简体中文**；`init`、`check` 这两个配置命令同时输出中英文。
 
+> **本仓库是 [Maxwell-LuoJY/AutoApply](https://github.com/Maxwell-LuoJY/AutoApply)（MIT 许可证）的修改版**，基于提交 `e041072`。改动见[本版本的改动](#本版本的改动)。
+
 ---
 
 ## 目录
 
+- [快速开始](#快速开始)
 - [功能](#功能)
 - [支持的招聘系统](#支持的招聘系统)
 - [环境要求](#环境要求)
+- [你需要准备什么](#你需要准备什么)
 - [配置方式一：让 agent 帮你配置](#配置方式一让-agent-帮你配置)
 - [配置方式二：手动安装](#配置方式二手动安装)
 - [配置文件](#配置文件)
@@ -23,9 +27,26 @@
 - [输出](#输出)
 - [工作原理](#工作原理)
 - [局限](#局限)
+- [已知问题](#已知问题)
 - [负责任地使用](#负责任地使用)
 - [开发](#开发)
+- [本版本的改动](#本版本的改动)
 - [许可证](#许可证)
+
+## 快速开始
+
+```bash
+git clone https://github.com/EASONHUANG822/AutoApply.git
+cd AutoApply
+uv sync --extra dev && uv run playwright install chromium
+uv run jobagent init                          # 生成你自己的配置文件
+# 按「你需要准备什么」填好简历、资料、答案和 LLM key，然后：
+uv run jobagent check --llm                   # 修到没有 ❌
+uv run jobagent run --limit 10                # 拉取岗位并筛选 10 个
+uv run jobagent apply --dry-run --target 2    # 试填 2 份，停在提交前
+```
+
+看完 `reviews/<日期>.md` 里每一项填得对不对，再决定要不要真的提交。用 Claude Code 的话，在这个文件夹里打开它，说一句“帮我配置 AutoApply，先只试运行”就行。
 
 ## 功能
 
@@ -59,12 +80,35 @@
 - 可选：一个 **Gmail** 邮箱和[应用专用密码](https://support.google.com/accounts/answer/185833)，用于读验证码和确认信。
 - 可选：一组用来注册 **Workday** 账号的邮箱和密码。
 
+## 你需要准备什么
+
+仓库里只有代码和模板。下面这些要你自己加，它们都在 `.gitignore` 里，不会进 git。
+
+| 要加的东西 | 放在哪里 | 必须？ | 注意 |
+|---|---|---|---|
+| 简历（PDF） | `materials/`，路径写进 `profile.yaml` 的 `resumes` | 是 | 每段经历和教育都要写起止年月，否则结构化解析会报错。 |
+| 个人资料 | `config/profile.yaml` | 是 | 删掉示例申请人 Alex Rivera 的全部内容。工作授权几项不能留空，空着会被当成 No。 |
+| 固定答案 | `config/answers.yaml` | 是 | 工作授权、sponsorship、驾照等按你自己的情况改，不要照抄示例。 |
+| 运行参数 | `config/settings.yaml` | 是 | 学期、时区、每日上限、已经投过的公司。先保持 `mode: dry_run`。 |
+| LLM key、地址、模型名 | `.env` | 是 | 按用量收费，由你的服务商计费。 |
+| Workday 邮箱和密码 | `credentials.txt` | 投 Workday 才要 | 邮箱要和 `profile.yaml` 的 `contact.email` 一致。密码不要和别的网站相同。 |
+| Gmail 应用专用密码 | `.env` | 否 | 没有的话，验证码和 Workday 激活邮件要你自己处理。 |
+
+本版本多了几个可选项，不写就不启用：
+
+| 选项 | 文件 | 什么时候用 |
+|---|---|---|
+| `education[].field_alternatives` | `profile.yaml` | 下拉框里没有你的专业时，按顺序选哪些替代专业。 |
+| `defaults.how_did_you_hear_options` | `profile.yaml` | “从哪里得知这个岗位”只允许选哪几项。 |
+| `requires_sponsorship_now`、`requires_sponsorship_undated`、`ask_future_sponsorship` | `profile.yaml` 的 `work_authorization` | “现在”和“将来”的 sponsorship 答案不同，或想自己回答问将来的题。 |
+| `applying.workday_skills` | `settings.yaml` | 想把简历技能填进 Workday 的技能框。 |
+
 ## 配置方式一：让 agent 帮你配置
 
-仓库里有 [`AGENTS.md`](AGENTS.md)，是专门写给编程 agent 的分步配置指南。Claude Code 通过 `CLAUDE.md` 读取它；Codex、Cursor 等遵循 `AGENTS.md` 约定的 agent 会直接读取；其他 agent 告诉它这个文件就行。
+仓库里有 [`AGENTS.md`](AGENTS.md)，是专门写给编程 agent 的分步配置指南。Claude Code 通过 [`CLAUDE.md`](CLAUDE.md) 读取它，那里还写了本版本的用法和已知问题；Codex、Cursor 等遵循 `AGENTS.md` 约定的 agent 会直接读取；其他 agent 告诉它这个文件就行。
 
 ```bash
-git clone https://github.com/Maxwell-LuoJY/AutoApply.git
+git clone https://github.com/EASONHUANG822/AutoApply.git
 cd AutoApply
 claude        # 或者：codex、cursor、gemini……
 ```
@@ -88,7 +132,7 @@ agent 会保持 `applying.mode: dry_run`。只有你明确要求时，才会开�
 ## 配置方式二：手动安装
 
 ```bash
-git clone https://github.com/Maxwell-LuoJY/AutoApply.git
+git clone https://github.com/EASONHUANG822/AutoApply.git
 cd AutoApply
 uv sync --extra dev                  # 安装依赖
 uv run playwright install chromium   # 安装投递用的浏览器
@@ -100,7 +144,7 @@ uv run jobagent init                 # 从模板生成 config/*.yaml、.env、cr
 1. **简历。** 把简历放进 `materials/`，在 `config/profile.yaml` 的 `resumes:` 里写好路径。
    - `SDE` 用于软件类岗位。
    - `AIE` 用于 AI、ML、数据、分析和咨询类岗位。
-   - 只有一份简历就删掉 `AIE` 那一项。
+   - 只有一份简历就删掉 `AIE` 那一项，两类岗位都会用它。
 2. **个人资料。** 填写 `config/profile.yaml`：姓名、联系方式、教育经历（最近的在前，写上 `level`）、可入职时间、工作授权、自愿披露答案和默认答案。每一项的注释都写了它怎么用。
 3. **固定答案。** 逐条核对 `config/answers.yaml`，里面是常见附加问题的「正则 → 答案」。其中工作授权部分只是某一种情况的示例，要按你自己的身份改。
 4. **运行参数。** 检查 `config/settings.yaml`：
@@ -116,6 +160,7 @@ uv run jobagent init                 # 从模板生成 config/*.yaml、.env、cr
    ```bash
    uv run jobagent check --llm --mail   # 每一项给出 ✅ / ⚠️ / ❌
    uv run jobagent resume parse         # 可选：把简历解析成 config/resumes/*.yaml（请核对）
+   uv run jobagent resume parse --kind AIE   # 只有一份简历时也要运行这条
    ```
 8. **试运行。** 填几份申请，但不提交：
    ```bash
@@ -223,6 +268,24 @@ sources/（Simplify、SpeedyApply）─▶ rules.py（硬性过滤）─▶ scre
 - LLM 会出错。总核对能拦住大部分错误，但头几次运行请认真看 `reviews/`。
 - 命令行输出和报告目前是中文。
 
+## 已知问题
+
+**测试范围。** 本版本只在 macOS 上试运行过：2 份 Greenhouse、1 份 Workday，都停在提交前。真实提交、Ashby、Lever、Linux 和每日定时任务都没有用本版本测过，上面表格里的“可以完整提交”来自原项目。
+
+| 问题 | 怎么办 |
+|---|---|
+| 只有一份简历时，`resume parse` 只生成 `SDE.yaml`。数据、分析类岗位用的是 `AIE.yaml`；缺了它，Workday 自动解析出的多余经历不会被删掉。 | 再运行一次 `uv run jobagent resume parse --kind AIE`。 |
+| 简历里有经历或教育没写日期时，解析会报错，不保存结果。 | 在简历上补齐年月，再重新解析。 |
+| LLM 接口必须支持 `response_format: json_object` 和 `max_completion_tokens`。我们测试时，Anthropic 的 OpenAI 兼容接口不接受 `json_object`。 | 换一个接口；只是不认识 `max_completion_tokens` 的话，改 `src/jobagent/llm.py`。 |
+| 部分模型每次运行的第一个请求会返回一次 400（不接受 `temperature: 0`）。 | 不用管，程序会自动改参数重试。 |
+| 有些 Workday 网站读不到 JD，或返回 429（访问太频繁）。 | 不要反复重试，自己打开链接投。 |
+| Workday 试运行要加 `--allow-accounts`。它会**真的注册账号**，并在那家公司的网站上留下草稿和简历，只是不提交。 | 能接受再加。 |
+| `apply --id` 会绕过 `hold_companies`；`hold_companies` 按名称开头匹配，可能误伤名字相近的公司。 | 用 `--id` 前自己确认没投过；公司名写完整。 |
+| 提交前总核对不检查“从哪里得知这个岗位”。 | 设置 `how_did_you_hear_options`，并在 `reviews/` 里看一眼。 |
+| Workday 的 Websites、Languages、Certifications 留空。 | 需要的话自己补。 |
+| sponsorship 问法靠英文关键词识别，少见的措辞可能分错类。 | 每份试运行都核对这一题。 |
+| 少数默认规则还是按计算机专业写的，例如 AI 专业找不到时会选 Computer Science。 | 设置 `field_alternatives`。 |
+
 ## 负责任地使用
 
 这个工具提交的每一份申请都以你的名义发出，由你负责。切换到 `submit` 之前：
@@ -241,6 +304,18 @@ uv run pytest -q
 ```
 
 测试在临时的 `JOBAGENT_HOME` 里用一个虚构的申请人运行（`tests/conftest.py`），不会碰你的配置和数据。代码在 `src/jobagent/`，模块说明见 [`AGENTS.md`](AGENTS.md)。
+
+## 本版本的改动
+
+- **OpenAI 新模型**：请求改用 `max_completion_tokens`；新模型不接受 `max_tokens`。不认识这个参数的兼容接口需要改回去。
+- **岗位来源**：`defaults.how_did_you_hear_options` 列出允许选的来源。会打开 Workday 的子列表翻到底；都没有就停下，不再选第一个。
+- **专业**：`education[].field_alternatives` 按你的顺序选替代专业，不再由 LLM 猜“最接近”的。
+- **本科学位**：按资料里的学位选（B.S. 不会填成 Bachelor of Engineering）。
+- **sponsorship**：区分“现在 / 这次实习”“将来”和没写时间的问法，可分别设置，也可以让程序遇到问将来的题就停下。
+- **地址**：没有单元号输入框时，单元号写进第一行；独立市的 County 不再多加 “County”。
+- **技能**：`applying.workday_skills: true` 时，把简历上的技能逐个填进 Workday 的技能框。
+
+除 OpenAI 参数和本科学位外，不设置这些选项时基本保持原来的行为。各选项的说明在 `config/*.example.yaml` 里。
 
 ## 许可证
 

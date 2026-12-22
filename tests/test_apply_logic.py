@@ -1,3 +1,5 @@
+import pytest
+
 from jobagent.apply.answers import _deterministic, _sensitive_conflict
 from jobagent.apply.forms import _search_terms, best_option, missing_required
 from jobagent.apply.runner import read_credentials
@@ -1011,3 +1013,202 @@ def test_account_mails_and_lever_pairs_count_once(tmp_path):
         "Thanks for applying to Backend Engineer Intern"]
     assert sender_company(lever, "Thanks for applying to Backend Engineer Intern") == "Match Group"
     assert sender_company(gh, "Thank you for applying to Burns Engineering, Inc.") == "Burns Engineering, Inc"
+
+
+@pytest.fixture
+def analytics_profile(monkeypatch):
+    """A B.S. + M.S. in Business Analytics applicant who listed what may be picked when a form lacks the real answer."""
+    import copy
+
+    from jobagent import config
+    p = copy.deepcopy(config.profile())
+    p["education"] = [
+        {"school": "University of Michigan", "degree": "M.S. in Business Analytics", "level": "master", "expected": True,
+         "start": "2026-09", "end": "2028-05", "gpa": None,
+         "field_alternatives": ["Business", "Business Administration", "Finance"]},
+        {"school": "University of Toronto", "degree": "B.S. in Mathematics", "level": "bachelor", "start": "2022-09",
+         "end": "2026-06", "expected": False, "gpa": None}]
+    p["defaults"]["how_did_you_hear_options"] = ["Social Media", "Other"]
+    monkeypatch.setattr(config, "profile", lambda: p)
+    return p
+
+
+def test_strict_option_needs_the_whole_name():
+    from jobagent.apply.forms import strict_option
+    assert strict_option("Business", ["Business Education", "Business Communications"]) is None
+    assert strict_option("Business Administration", ["Business Education", "Business Administration/Management"]) == \
+        "Business Administration/Management"
+    assert strict_option("Other", ["Another", "Other (please specify)"]) == "Other (please specify)"
+    assert strict_option("Finance", ["Finance and Accounting", "Finance"]) == "Finance"
+
+
+def test_major_follows_the_applicants_own_order(analytics_profile):
+    from jobagent.apply.resume_fill import _edu_value
+    school = {"level": "master", "field": "Business Analytics"}
+    pick = lambda *opts: _edu_value({"kind": "combobox", "options": list(opts)}, "field of study", school)  # noqa: E731
+    assert pick("Applied Mathematics", "Business Analytics", "Finance") == "Business Analytics"
+    assert pick("Applied Mathematics", "Finance", "Business Education", "Business Administration/Management") == \
+        "Business Administration/Management"
+    assert pick("Applied Mathematics", "Business Education", "Finance") == "Finance"
+    assert pick("Applied Mathematics") == "Business Analytics"   # not offered: the fill fails, nothing else is picked
+
+
+def test_heard_options_from_the_profile_never_fall_back_to_the_first(analytics_profile, monkeypatch):
+    from jobagent import config
+    from jobagent.apply import answers
+    monkeypatch.setattr(answers, "_shared_put", lambda key, answer: None)  # no cache file in the test home
+
+    class FakeLLM:
+        def json_chat(self, system, user, max_tokens):
+            return {"answers": {"h": {"value": "Handshake", "basis": "default"}}}
+
+    def plan(options, **extra):
+        f = {"id": "h", "kind": "select", "label": "How Did You Hear About Us?", "required": True, "value": "", "nth": 0,
+             "options": options, **extra}
+        pdf = config.ROOT / analytics_profile["resumes"]["SDE"]["pdf"]
+        return answers.plan([f], FakeLLM(), analytics_profile, {"company": "Acme", "title": "x"}, pdf, {})
+    assert plan(["Handshake", "Other", "Social Media"]).items[0].value == "Social Media"
+    assert plan(["Handshake", "Other"]).items[0].value == "Other"
+    none = plan(["Some University", "Handshake"])
+    assert none.unknown and not none.items
+    # a nested Workday list shows only its categories: the search happens while filling
+    assert plan(["Networking", "Online Job Board"], kind="combobox", prompt=True).items[0].value == "Social Media"
+
+
+def test_bs_applicant_never_gets_a_beng(analytics_profile):
+    from jobagent.apply import answers
+    from jobagent.apply.resume_fill import _edu_value
+    pick = lambda *opts: _edu_value({"kind": "select", "options": list(opts)}, "degree", {"level": "bachelor"})  # noqa: E731
+    assert pick("Bachelor of Engineering", "Bachelor of Science") == "Bachelor of Science"
+    assert pick("B.E.", "B.S.", "M.S.") == "B.S."
+    assert pick("Associate's", "Bachelor's", "Master's") == "Bachelor's"
+    assert best_option("Bachelor of Science", ["B.E.", "B.S."]) == "B.S."
+    fit = lambda o: answers._degree_fit(o, "bachelor")  # noqa: E731
+    assert fit("Bachelor of Science") > fit("Bachelor's Degree") > fit("Bachelor of Engineering") == 0
+
+
+PROMPT_PAGE = """<label for="q">How Did You Hear About Us?</label>
+<div data-automation-id="multiSelectContainer"><span id="pills"></span><input id="q" data-ja-id="q"></div><div id="list"></div>
+<script>
+const LEAVES = %s, SEARCH = %s, TOP = ['Networking', 'Online Job Board'], q = document.getElementById('q'), list = document.getElementById('list');
+const show = (items, leaf) => { list.innerHTML = ''; items.forEach((t) => { const d = document.createElement('div');
+  d.setAttribute('data-automation-id', 'promptOption'); d.innerText = t;
+  d.onclick = () => { if (!leaf) return show(LEAVES, true);
+    document.getElementById('pills').innerHTML = `<div data-automation-id="selectedItem">${t}</div>`; list.innerHTML = ''; };
+  list.appendChild(d); }); };
+q.onclick = () => show(TOP, false);
+q.onkeydown = (e) => { if (e.key === 'Enter' && SEARCH) show(LEAVES.filter((t) => t.toLowerCase().includes(q.value.toLowerCase())), true);
+                       if (e.key === 'Escape') list.innerHTML = ''; };
+</script>"""
+
+
+@pytest.mark.parametrize("search", [True, False])   # some lists ignore typing: its sub-list has to be opened
+@pytest.mark.parametrize("leaves, want", [
+    (["Some University", "Social Media", "Other"], "Social Media"),
+    (["Some University", "Handshake", "Other"], "Other"),
+    (["Some University", "Handshake"], None),
+])
+def test_nested_prompt_takes_only_allowed_sources(analytics_profile, leaves, want, search):
+    import json
+
+    from playwright.sync_api import sync_playwright
+
+    from jobagent.apply import forms
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.set_content(PROMPT_PAGE % (json.dumps(leaves), json.dumps(search)))
+        f = {"id": "q", "kind": "combobox", "prompt": True, "label": "How Did You Hear About Us?"}
+        err = forms.fill_field(page, f, "Social Media", lambda v: None)
+        pills = forms._pill_texts(page, f)
+        browser.close()
+    assert (err is None and pills == [want]) if want else (err and not pills)
+
+
+def test_apartment_goes_in_line_2_or_else_line_1(monkeypatch):
+    import copy
+
+    from jobagent import config
+    from jobagent.apply.answers import _county, _own_address, facts_text
+    p = copy.deepcopy(config.profile())
+    p["contact"]["address"] |= {"line2": "Apt 4B", "county": "Baltimore City"}
+    f = lambda i, label, value="": {"id": i, "kind": "text", "label": label, "value": value}  # noqa: E731
+    got = lambda *fs: {k: it.value for k, it in _own_address(list(fs), p).items()}  # noqa: E731
+    # no apartment box, and a draft already holding the street alone and "… City County"
+    assert got(f("1", "Address Line 1", "123 Main St"), f("c", "County", "Baltimore City County")) == \
+        {"1": "123 Main St, Apt 4B", "c": "Baltimore City"}
+    assert got(f("1", "Address Line 1"), f("2", "Address Line 2")) == {"1": "123 Main St", "2": "Apt 4B"}
+    assert _own_address([f("1", "Address Line 1")], config.profile()) == {}   # no apartment: as before
+    assert "123 Main St, Apt 4B, Ann Arbor" in facts_text(p)   # or the pre-submit check takes the apartment out again
+    assert "123 Main St, Ann Arbor" in facts_text(config.profile())
+    assert _county({"county": "Washtenaw"}) == "Washtenaw County" and _county({"county": "Baltimore City"}) == "Baltimore City"
+
+
+def test_workday_skills_box_is_filled_only_when_asked(monkeypatch):
+    from jobagent import config
+    from jobagent.apply import answers
+    monkeypatch.setattr(answers, "resume_skills", lambda kind: ["Python", "SQL", "R", "Excel"])
+    f = {"id": "s", "kind": "combobox", "prompt": True, "label": "Type to Add Skills", "value": ""}
+    row = {"ats": "workday", "resume": "SDE"}
+    assert answers._deterministic(f, config.profile(), row).value == ""
+    monkeypatch.setattr(config, "settings", lambda: {"applying": {"workday_skills": True}})
+    assert answers._deterministic(f, config.profile(), row).value == "Python, SQL, R, Excel"
+
+
+@pytest.mark.parametrize("label, right", [
+    ("Will you now or in the future require sponsorship to work in the United States?", "Yes"),
+    ("Do you now, or will you in the future, require visa sponsorship?", "Yes"),
+    ("Do you currently or will you ever need sponsorship?", "Yes"),
+    ("Will you require sponsorship?", "Yes"),
+    ("Will you require sponsorship for the position you are currently applying for?", "Yes"),
+    ("Will you require sponsorship for this internship or a full-time role after it?", "Yes"),
+    ("Do you currently require visa sponsorship?", "No"),
+    ("Do you require sponsorship at this time?", "No"),
+    ("Will you require sponsorship for this summer internship?", "No"),
+    ("Are you authorized to work in the U.S. without sponsorship now or in the future?", "No"),
+    ("Are you authorized to work in the U.S. without sponsorship for this internship?", "Yes"),
+])
+def test_sponsorship_now_is_told_apart_from_the_future(label, right):
+    import copy
+
+    from jobagent import config
+    p = copy.deepcopy(config.profile())
+    p["work_authorization"] |= {"requires_sponsorship_now_or_future": True, "requires_sponsorship_now": False}
+    wrong = "No" if right == "Yes" else "Yes"
+    assert _sensitive_conflict({"label": label}, right, p) is None
+    assert _sensitive_conflict({"label": label}, wrong, p) is not None
+
+
+def test_authorized_without_sponsorship_and_no_time_is_left_to_the_user():
+    import copy
+
+    from jobagent import config
+    p = copy.deepcopy(config.profile())
+    p["work_authorization"] |= {"requires_sponsorship_now_or_future": True, "requires_sponsorship_now": False}
+    f = {"label": "Are you legally authorized to work in the United States without sponsorship?"}
+    assert _sensitive_conflict(f, "Yes", p) and _sensitive_conflict(f, "No", p)
+
+
+def test_undated_sponsorship_question_follows_its_own_setting():
+    import copy
+
+    from jobagent import config
+    p = copy.deepcopy(config.profile())
+    p["work_authorization"] |= {"requires_sponsorship_now_or_future": True, "requires_sponsorship_now": False,
+                                "requires_sponsorship_undated": False}
+    undated, future = {"label": "Will you require visa sponsorship?"}, {"label": "Will you now or in the future require sponsorship?"}
+    assert _sensitive_conflict(undated, "No", p) is None and _sensitive_conflict(undated, "Yes", p)
+    assert _sensitive_conflict(future, "Yes", p) is None and _sensitive_conflict(future, "No", p)
+
+
+def test_future_sponsorship_question_can_be_left_to_the_applicant():
+    import copy
+
+    from jobagent import config
+    p = copy.deepcopy(config.profile())
+    p["work_authorization"] |= {"requires_sponsorship_now_or_future": True, "requires_sponsorship_undated": False,
+                                "ask_future_sponsorship": True}
+    future = {"label": "Will you now or in the future require sponsorship to work in the United States?"}
+    assert _sensitive_conflict(future, "Yes, I will require sponsorship now or in the future", p)
+    assert _sensitive_conflict(future, "No", p)
+    assert _sensitive_conflict({"label": "Will you require visa sponsorship?"}, "No", p) is None

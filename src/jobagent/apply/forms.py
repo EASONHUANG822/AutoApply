@@ -13,6 +13,8 @@ from typing import Callable
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
 
+from .. import config
+
 log = logging.getLogger("jobagent")
 
 JS = Path(__file__).with_name("extract.js").read_text(encoding="utf-8")
@@ -150,7 +152,10 @@ def best_option(want, options: list[str], fuzzy: bool = True) -> str | None:
     if level:  # "Bachelor's degree" when the list only has abbreviations (Wawa: A.A. / B.A. / B.S. / M.S. / PhD)
         # "B.E/B.Tech", and the abbreviation in brackets: "Bachelor of Science (B.S.)" (Regeneron)
         parts = {o: {norm(x).replace(" ", "") for x in re.split(r"[/,()]", o)} for o, _ in pairs}
-        for abbr in _ABBREVIATIONS[level]:
+        abbrs = _ABBREVIATIONS[level]
+        if "science" in w.split():  # "Bachelor of Science" is "B.S." before "B.E."
+            abbrs = sorted(abbrs, key=lambda a: a not in ("bs", "bsc", "ms", "msc"))
+        for abbr in abbrs:
             if (hit := next((o for o, n in pairs if abbr in parts[o] and not _other_field(n)), None)):
                 return hit
         # a general option of that level: "University/Bachelors Degree or Equivalent" (J&J)
@@ -158,6 +163,14 @@ def best_option(want, options: list[str], fuzzy: bool = True) -> str | None:
         if same:
             return min(same, key=lambda o: (not re.search(r"\b(degree|science|engineering)\b", norm(o)), len(o)))
     return None
+
+
+def strict_option(want: str, options: list[str]) -> str | None:
+    """The option that is `want`, alone or first in a list of names: "Business Administration/Management" and
+    "Other (please specify)", but never "Business Education" for "Business"."""
+    w = norm(want)
+    return next((o for o in options if norm(o) == w), None) or next(
+        (o for o in options if w and norm(re.split(r"[/,;:(&–]|\s-\s|\band\b", o)[0]) == w), None)
 
 
 _STRONG_OTHER = re.compile(r"\b(medicine|surgery|health|laws?|nursing|music|education|pharmacy|divinity)\b")
@@ -298,6 +311,8 @@ def broader_majors(value: str) -> list[str]:
 def _fill_combobox(page: Page, f: dict, value: str) -> str | None:
     """Pick an option in a custom dropdown / type-ahead. A school must match by name, else "Other" (if offered);
     a major the list doesn't have takes the broader field it belongs to."""
+    if (picks := _own_picks(f, value)):
+        return _fill_first(page, f, picks, lambda v, pick: _fill_combobox_once(page, f, v, False, pick))
     school = bool(_SCHOOL_LABEL.search(f.get("label") or ""))
     err = _fill_combobox_once(page, f, value, school)
     if err and school and norm(value) not in {norm(u) for u in UNLISTED_SCHOOL}:
@@ -324,7 +339,31 @@ _PHONE_TYPE = re.compile(r"(?i)phone (device )?type|type of phone|phone device")
 _SCHOOL_LABEL = re.compile(r"(?i)school|university|institution|college")
 
 
-def _fill_combobox_once(page: Page, f: dict, value: str, school: bool) -> str | None:
+def _own_picks(f: dict, value: str) -> list[tuple[str, Callable]]:
+    """(text to look for, option chooser) in order, for the two questions where the applicant listed what may be
+    picked; [] for any other field, or when the profile doesn't list anything."""
+    label = f.get("label") or ""
+    strict = lambda v: (v, lambda texts: strict_option(v, texts))  # noqa: E731
+    if _HEARD_LABEL.search(label):
+        return [strict(v) for v in config.heard_options()]
+    if _MAJOR_LABEL.search(label) and (alts := config.major_alternatives(value)):
+        return [(value, lambda texts: best_option(value, texts, fuzzy=False))] + [strict(v) for v in alts]
+    return []
+
+
+def _fill_first(page: Page, f: dict, picks: list[tuple[str, Callable]], fill: Callable) -> str | None:
+    err = None
+    for i, (value, pick) in enumerate(picks):
+        if i:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(400)
+        if (err := fill(value, pick)) is None:
+            log.info("   「%s」选了「%s」", (f.get("label") or "")[:50], value)
+            return None
+    return f"列表里没有你指定的选项：{'、'.join(v for v, _ in picks)}（{err}）"
+
+
+def _fill_combobox_once(page: Page, f: dict, value: str, school: bool, pick: Callable | None = None) -> str | None:
     loc = _loc(page, f["id"])
     texts: list[str] = []
     for term in _search_terms(value) if f.get("editable") else [value]:
@@ -342,13 +381,14 @@ def _fill_combobox_once(page: Page, f: dict, value: str, school: bool) -> str | 
                     loc.press("ArrowDown")  # some menus only open on keyboard input
                     nudged = True
                 continue
-            opt = (best_option(value, texts, fuzzy=False) or best_option(term, texts, fuzzy=False)) if school else \
+            opt = pick(texts) if pick else \
+                (best_option(value, texts, fuzzy=False) or best_option(term, texts, fuzzy=False)) if school else \
                 (best_option(value, texts) or best_option(term, texts))
-            if opt is None and _HEARD_LABEL.search(f.get("label") or ""):
+            if opt is None and pick is None and _HEARD_LABEL.search(f.get("label") or ""):
                 # "how did you hear" (unimportant, per the user): a neutral choice like Other, else the first option
                 real = [t for t in texts if not re.match(r"(?i)^\s*(select( one)?|choose( one)?|please select)\s*$", t)]
                 opt = next((o for o in (best_option(c, real) for c in _FALLBACK_LEAF) if o), real[0] if real else None)
-            if opt is None and f.get("editable") and len(texts) == 1 and not school:
+            if opt is None and f.get("editable") and len(texts) == 1 and not school and pick is None:
                 opt = texts[0]  # type-ahead narrowed to a single hit (never for schools: it can be a different school)
             if opt is None and not f.get("editable") and not jumped:
                 page.keyboard.type(value[:12], delay=60)  # long listboxes scroll to the typed prefix
@@ -432,6 +472,13 @@ def _fill_prompt(page: Page, f: dict, value: str, strict: bool = False) -> str |
     """Workday prompt: pick a top-level option, drill into sub-lists if it's a category, confirm the selection.
     A school that isn't in the list becomes "Other" (Workday's own instruction for unlisted schools)."""
     school = bool(re.search(r"(?i)school|university|institution|college", f.get("label") or ""))
+    if (picks := _own_picks(f, value)):
+        have = _pill_texts(page, f)
+        if have and all(any(pick([h]) for _, pick in picks) for h in have):
+            return None  # an allowed one is already there
+        _clear_pills(page, f)
+        err = _fill_first(page, f, picks, lambda v, pick: _fill_prompt_once(page, f, v, False, False, pick))
+        return _fill_from_sublists(page, f, picks) if err and _HEARD_LABEL.search(f.get("label") or "") else err
     if not strict:
         _clear_wrong_pills(page, f, value)
     err = _fill_prompt_once(page, f, value, strict, school)
@@ -450,6 +497,62 @@ def _fill_prompt(page: Page, f: dict, value: str, strict: bool = False) -> str |
                 log.info("   「%s」的列表里没有「%s」，选了「%s」", (f.get("label") or "")[:50], value[:40], broader)
                 return None
     return err
+
+
+_ONLINE_CATEGORY = re.compile(r"(?i)online|internet|\bweb|social|job board|\bother\b")
+
+
+def _fill_from_sublists(page: Page, f: dict, picks: list[tuple[str, Callable]]) -> str | None:
+    """Some Workday "how did you hear" prompts don't search their sub-lists: open each online-type category, read all of it
+    (only the rows in view are rendered), and take the first allowed option it holds."""
+    loc, seen_all = _loc(page, f["id"]), []
+
+    def open_list(category: str | None = None) -> list[str]:
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(400)
+        if f.get("editable"):
+            loc.fill("")
+        loc.click(force=True, timeout=5000)
+        page.wait_for_timeout(1000)
+        texts = visible_option_texts(page)
+        if category in texts:
+            click_option(page, texts.index(category))
+            page.wait_for_timeout(1200)
+            texts = visible_option_texts(page)
+        return texts
+
+    def scan(texts: list[str], stop: Callable | None = None) -> list[str]:
+        seen = list(texts)
+        for _ in range(60):
+            if stop and stop(texts):
+                break
+            if not page.evaluate(_SCROLL_OPTIONS_JS):
+                break
+            page.wait_for_timeout(300)
+            texts = visible_option_texts(page)
+            seen += [t for t in texts if t not in seen]
+        return texts if stop else seen
+
+    for category in [t for t in open_list() if _ONLINE_CATEGORY.search(t)]:
+        seen = scan(open_list(category))
+        if _pill_count(page, f):  # not a category after all: clicking it selected it
+            _clear_pills(page, f)
+            continue
+        seen_all += [t for t in seen if t not in seen_all]
+        for value, pick in picks:
+            if pick(seen) is None:
+                continue
+            texts = scan(open_list(category), stop=pick)
+            if (opt := pick(texts)) is not None:
+                click_option(page, texts.index(opt))
+                page.wait_for_timeout(1200)
+                page.keyboard.press("Escape")
+                if any(pick([p]) for p in _pill_texts(page, f)):
+                    log.info("   「%s」选了「%s」", (f.get("label") or "")[:50], opt)
+                    return None
+                _clear_pills(page, f)
+    page.keyboard.press("Escape")
+    return f"列表里没有你指定的选项：{'、'.join(v for v, _ in picks)}（看到的选项：{'、'.join(seen_all) or '无'}）"
 
 
 def _remove_pills_not_matching(page: Page, f: dict, wanted: list[str]) -> None:
@@ -473,6 +576,11 @@ def _clear_wrong_pills(page: Page, f: dict, value: str) -> None:
     have = _pill_texts(page, f)
     if not have or any(best_option(value, [h], fuzzy=False) for h in have):
         return
+    _clear_pills(page, f)
+
+
+def _clear_pills(page: Page, f: dict) -> None:
+    have = _pill_texts(page, f)
     box = page.locator('[data-automation-id="multiSelectContainer"]').filter(has=_loc(page, f["id"])).first
     for _ in range(len(have)):
         try:
@@ -488,7 +596,8 @@ def _clear_wrong_pills(page: Page, f: dict, value: str) -> None:
             break
 
 
-def _fill_prompt_once(page: Page, f: dict, value: str, strict: bool, school: bool) -> str | None:
+def _fill_prompt_once(page: Page, f: dict, value: str, strict: bool, school: bool,
+                      pick: Callable | None = None) -> str | None:
     loc = _loc(page, f["id"])
     loc.scroll_into_view_if_needed(timeout=5000)
     try:
@@ -507,6 +616,11 @@ def _fill_prompt_once(page: Page, f: dict, value: str, strict: bool, school: boo
                 loc.click(force=True, timeout=5000)
                 page.wait_for_timeout(500)
                 return False
+            if pick and not any(pick([p]) for p in _pill_texts(page, f)):
+                _clear_pills(page, f)  # a lone search hit that isn't one the applicant allows
+                loc.click(force=True, timeout=5000)
+                page.wait_for_timeout(500)
+                return False
             page.keyboard.press("Escape")
             page.wait_for_timeout(300)
             return True
@@ -515,8 +629,8 @@ def _fill_prompt_once(page: Page, f: dict, value: str, strict: bool, school: boo
     texts: list[str] = []
     for depth in range(4):
         texts = [t for t in visible_option_texts(page) if not _NO_OPTIONS.match(t)]
-        opt = skill_match(value, texts) if strict else best_option(value, texts)
-        if opt is None and depth == 0 and texts and _HEARD_LABEL.search(f.get("label") or ""):
+        opt = pick(texts) if pick else skill_match(value, texts) if strict else best_option(value, texts)
+        if opt is None and depth == 0 and texts and pick is None and _HEARD_LABEL.search(f.get("label") or ""):
             # "how did you hear" (unimportant, per the user): a neutral choice like Other, else the first option
             opt = next((o for o in (best_option(c, texts) for c in _FALLBACK_LEAF) if o), texts[0])
         if opt is None and depth == 0:  # not in the first list: search for it
@@ -528,7 +642,9 @@ def _fill_prompt_once(page: Page, f: dict, value: str, strict: bool, school: boo
                 if done():  # a single search hit gets selected automatically
                     return None
                 texts = [t for t in visible_option_texts(page) if not _NO_OPTIONS.match(t)]
-                if strict:
+                if pick:
+                    opt = pick(texts)
+                elif strict:
                     opt = skill_match(value, texts) or skill_match(term, texts)
                 elif school:  # a school must match by name; one unrelated search hit is not good enough
                     opt = best_option(value, texts, fuzzy=False) or best_option(term, texts, fuzzy=False)
@@ -536,7 +652,7 @@ def _fill_prompt_once(page: Page, f: dict, value: str, strict: bool, school: boo
                     opt = best_option(value, texts) or best_option(term, texts) or (texts[0] if len(texts) == 1 else None)
                 if opt is not None:
                     break
-        if opt is None and depth > 0 and not strict:  # inside a category the planner didn't see: the most generic leaf
+        if opt is None and depth > 0 and not strict and pick is None:  # inside a category the planner didn't see: the most generic leaf
             opt = next((o for o in (best_option(c, texts) for c in _FALLBACK_LEAF) if o), texts[0] if texts else None)
         if opt is None:
             break

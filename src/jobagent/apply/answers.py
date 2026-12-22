@@ -17,7 +17,7 @@ from .. import config
 from ..llm import LLM
 from ..resume import structured as structured_resume
 from . import resume_fill
-from .forms import CHOICE_KINDS, TEXT_KINDS, best_option, is_empty, norm
+from .forms import CHOICE_KINDS, TEXT_KINDS, best_option, is_empty, norm, strict_option
 
 UNKNOWN, OPEN_ENDED = "__UNKNOWN__", "__OPEN_ENDED__"
 
@@ -96,6 +96,25 @@ _AUTHORIZED = re.compile(r"(?i)(authori[sz]ed|eligible|permitted|legally able) t
 _CITIZEN_OR_PR = re.compile(r"(?i)\bu\.?s\.? citizen|citizen of the united states|permanent resident|green card")
 # "authorized to work permanently / on an indefinite basis": work_authorization.permanent_or_indefinite, not the plain one
 _PERMANENT = re.compile(r"(?i)\b(permanent(ly)?|indefinite(ly)?|unrestricted)\b")
+
+
+# Sponsorship questions about right now or this internship only. Anything that mentions later, or no time at all, is the
+# general question; "the position you are currently applying for" says nothing about when.
+_SPONSOR_LATER = re.compile(r"(?i)future|\blater\b|\bever\b|eventually|at any (time|point)|long[- ]term|\bh-?1b\b|after (graduat|the )|"
+                            r"\bor will\b|full[- ]time|conver(t|sion)|permanent|extend|extension|continu")
+_SPONSOR_NOW = re.compile(r"(?i)\b(do|are) you (now|currently|presently|at this time)\b[^?.]*\b(requir|need)|"
+                          r"\b(at this time|right now|at present|currently|now|today)\s*[?.]?\s*$|"
+                          r"\b(for|during) (this|the|your|our) ((summer|fall|spring|winter|20\d\d) )*(internship|co-?op)\b")
+_WITHOUT_SPONSOR = re.compile(r"(?i)\bwithout\b[^?.]{0,60}sponsor")
+
+
+def _needs_sponsorship(label: str, wa: dict) -> bool:
+    later = wa["requires_sponsorship_now_or_future"]
+    if _SPONSOR_LATER.search(label):
+        return later
+    if _SPONSOR_NOW.search(label):
+        return wa.get("requires_sponsorship_now", later)
+    return wa.get("requires_sponsorship_undated", later)
 
 
 def _yn(b) -> str:
@@ -206,6 +225,12 @@ def extra_answers() -> tuple[tuple[str, str], ...]:
     return tuple((e["match"], str(e["answer"])) for e in yaml.safe_load(path.read_text(encoding="utf-8")) or [])
 
 
+def _county(a: dict) -> str:
+    """"Washtenaw" → "Washtenaw County"; an independent city stays as it is ("Baltimore City")."""
+    c = str(a.get("county") or "unknown")
+    return c if re.search(r"(?i)\b(county|city|parish|borough|unknown)$", c) else f"{c} County"
+
+
 def facts_text(p: dict) -> str:
     c, a, wa, e, d, n = p["contact"], p["contact"]["address"], p["work_authorization"], p["eeo"], p["defaults"], p["name"]
     links = p.get("links") or {}
@@ -217,7 +242,8 @@ def facts_text(p: dict) -> str:
         f"preferred name: {n.get('preferred') or n['first']}",
         f"- Email: {c['email']}; university / school email: {c.get('school_email', c['email'])}; phone: {c['phone']} "
         f"(country: {a['country']}{', +1' if is_us(a['country']) else ''})",
-        f"- Address: {a['street']}, {a['city']}, {a['state']} {a['zip']}, {a['country']} (county: {a.get('county', 'unknown')} County). "
+        f"- Address: {a['street']}{', ' + a['line2'] if a.get('line2') else ''}, {a['city']}, {a['state']} {a['zip']}, {a['country']} (county: {_county(a)}). "
+        f"{'The apartment goes in its own box when the form has one, else at the end of Address Line 1; both are right. ' if a.get('line2') else ''}"
         f"Current location: {a['city']}, {a['state']}, {a['country']}",
         f"- LinkedIn: {links.get('linkedin') or 'none'}; GitHub: {links.get('github') or 'none'}; "
         f"website/portfolio: {links.get('website') or ('use the GitHub URL' if links.get('github') else 'none')}",
@@ -295,7 +321,8 @@ def _deterministic(f: dict, profile: dict, row) -> Item | None:
     if f["kind"] == "combobox" and f.get("prompt") and re.search(r"skill", label):
         kind = row["resume"] if row is not None and "resume" in row.keys() else None
         skills = resume_skills(kind)
-        if row is not None and "ats" in row.keys() and row["ats"] == "workday":
+        every = (config.settings().get("applying") or {}).get("workday_skills", False)
+        if row is not None and "ats" in row.keys() and row["ats"] == "workday" and not every:
             # the user (2026-10-31): skip Workday's skills box, one search per skill made My Experience the slowest page.
             # Whatever the resume parsing put there stays; a required box gets just the first few skills.
             return Item(f, ", ".join(skills[:3]) if f.get("required") and is_empty(f) else "", "default")
@@ -411,6 +438,11 @@ def _degree_fit(option: str, level: str | None) -> int:
     engineering = beng or "btech" in words
     if _STRONG_OTHER.search(n) or (_WEAK_OTHER.search(n) and not science):
         return 0
+    kind = config.bachelor_kind() if level == "bachelor" else ""
+    if kind == "science" and (science or words & {"bs", "bsc"}):
+        return 4  # the B.S. itself
+    if kind in ("science", "other") and engineering and not science:
+        return 0  # a B.S. is not a B.Eng.
     if level == "bachelor" and beng and not science:
         return 4  # JM Family lists BS and BE: "BS" was picked for the B.Eng., then corrected on the way to Submit
     if science or (level == "bachelor" and engineering) or not (words - _DEGREE_FILLER):
@@ -434,13 +466,13 @@ def _education_by_school(fields: list[dict], row) -> dict[str, Item]:
         label, value = norm(f.get("label", "")), f.get("value") if isinstance(f.get("value"), str) else ""
         if (m := re.match(r"^education (\d+) degree$", label)) and (e := shown.get(int(m.group(1)))) \
                 and (f.get("options") or f["kind"] not in CHOICE_KINDS):  # unknown options: don't guess a label (Wawa)
-            exact = resume_fill._DEGREE_WORDS.get(e.get("level"), [])[:1]
+            exact = resume_fill.degree_words(e.get("level"))[:1]
             # the resume's own degree, or it plus an abbreviation: "Master of Science (M.S.)", never
             # "Master of Science in Medicine or Surgery" (J&J: a prefix match picked that for the CS master's)
             exact_opt = next((o for o in f.get("options") or [] if exact and re.fullmatch(
                 rf"{re.escape(norm(exact[0]))}( [a-z]{{1,5}}( [a-z]{{1,5}})*)?", norm(o)) and
                 (norm(o) == norm(exact[0]) or "(" in o)), None)
-            level, words = e.get("level"), resume_fill._DEGREE_WORDS.get(e.get("level"), []) + [e.get("degree", "")]
+            level, words = e.get("level"), resume_fill.degree_words(e.get("level")) + [e.get("degree", "")]
             done = str(e.get("end") or "9999") < date.today().strftime("%Y-%m")  # the degree's end date has passed
             fit = lambda o: (n := _degree_fit(o, level)) - (n >= 1 and _status_mismatch(o, done))  # noqa: E731
             have = fit(value) if value else -1
@@ -526,7 +558,17 @@ def _sensitive_conflict(f: dict, value, profile: dict | None = None) -> str | No
     if re.search(r"(?i)veteran", label) and isinstance(value, str) and _CLAIMS_VETERAN.search(value) \
             and re.search(r"(?i)\bnot\b|\bnever\b|\bno\b", str(p["eeo"].get("veteran", ""))):
         return f"{label[:80]} → {value}"  # the applicant is not a veteran of any kind
-    matched = [(pat, want) for pat, want in _sensitive_rules(p) if pat.search(label)]
+    wa = p["work_authorization"]
+    first = norm(value).split(" ")[0] if isinstance(value, str) and value else ""
+    if wa.get("ask_future_sponsorship") and _SPONSOR.search(label) and _SPONSOR_LATER.search(label) and first in ("yes", "no"):
+        return f"{label[:80]}（问到将来的 sponsorship，由你自己回答）"  # the applicant answers these in person
+    if _WITHOUT_SPONSOR.search(label) and _AUTHORIZED.search(label) and wa["requires_sponsorship_now_or_future"]:
+        # "authorized to work without sponsorship?": the answer turns on the time asked about; no time given: the user decides
+        dated = _SPONSOR_NOW.search(label) or _SPONSOR_LATER.search(label) or "requires_sponsorship_now" not in wa
+        ok = dated and first == _yn(not _needs_sponsorship(label, wa))
+        return None if ok or first not in ("yes", "no") else f"{label[:80]} → {value}"
+    matched = [(pat, _yn(_needs_sponsorship(label, wa)) if pat is _SPONSOR else want)
+               for pat, want in _sensitive_rules(p) if pat.search(label)]
     expect = {want for _, want in matched}
     if [pat for pat, _ in matched] == [_AUTHORIZED] and _PERMANENT.search(label):
         expect = {_yn(p["work_authorization"].get("permanent_or_indefinite", False))}  # permanent / indefinite status
@@ -537,7 +579,6 @@ def _sensitive_conflict(f: dict, value, profile: dict | None = None) -> str | No
         return None  # about some other country (e.g. permanent residency elsewhere), not U.S. status
     if re.search(r"(?i)department of homeland security|\bdhs\b|employment authorization document|\bead\b", label):
         return None  # "do you need DHS authorization (EAD)?": Yes for an F-1 student on OPT (answers.yaml)
-    first = norm(value).split(" ")[0] if isinstance(value, str) and value else ""
     if first in ("yes", "no") and first != expect.pop():
         return f"{label[:80]} → {value}"
     return None
@@ -592,12 +633,31 @@ _PLACEHOLDER = re.compile(r"(?i)^\s*(select( one)?|choose( one)?|please select|-
 _OTHER_FOLLOWUP = re.compile(r"(?i)^if you (selected|answered|chose|picked)\W{0,3}other\b")
 
 
+_ADDRESS_1 = re.compile(r"^(street )?address line 1$|^street address$|^street$")
+_ADDRESS_2 = re.compile(r"^address line 2|^(apt|apartment|suite|unit)\b")
+
+
+def _own_address(fields: list[dict], profile: dict) -> dict[str, Item]:
+    """Street, apartment and an independent city's "county", exactly as in the profile. A page without an apartment box
+    gets the apartment in line 1; a saved draft's shorter address is replaced, not taken as already right."""
+    a, out = profile["contact"]["address"], {}
+    text = [(f, norm(f.get("label", ""))) for f in fields if f["kind"] in _TEXTUAL]
+    if (line2 := a.get("line2")):
+        second = [f for f, label in text if _ADDRESS_2.search(label)]
+        street = a["street"] if second else f"{a['street']}, {line2}"
+        out |= {f["id"]: Item(f, line2, "fact") for f in second}
+        out |= {f["id"]: Item(f, street, "fact") for f, label in text if _ADDRESS_1.search(label)}
+    if re.search(r"(?i)\bcity$", str(a.get("county") or "")):
+        out |= {f["id"]: Item(f, a["county"], "fact") for f, label in text if label == "county"}
+    return out
+
+
 def plan(fields: list[dict], llm: LLM, profile: dict, row, resume_pdf: Path, cache: dict | None = None) -> Plan:
     """`cache` (one per job) keeps the LLM's answers, so a page that has to be filled again costs no new call."""
     out = Plan()
     ask = []
     cache = {} if cache is None else cache
-    entry_items = {**_education_by_school(fields, row), **_experience_by_company(fields, row)}
+    entry_items = {**_education_by_school(fields, row), **_experience_by_company(fields, row), **_own_address(fields, profile)}
     for f in fields:
         item = _deterministic(f, profile, row) or entry_items.get(f["id"])
         if item is None:
@@ -656,6 +716,17 @@ def plan(fields: list[dict], llm: LLM, profile: dict, row, resume_pdf: Path, cac
             if value == OPEN_ENDED:
                 if f.get("required"):
                     out.open_ended.append(label)
+                continue
+            if _HEARD.search(label) and f["kind"] in CHOICE_KINDS and (wants := config.heard_options()):
+                # only what the applicant listed: an "Online Job Board" sub-list once gave an unrelated university
+                real = f.get("options") or []
+                pick = next((o for o in (strict_option(w, real) for w in wants) if o), None)
+                if pick is None and f["kind"] == "combobox" and (f.get("prompt") or f.get("editable") or not real):
+                    pick = wants[0]  # nested or searched lists: fill_field looks for each of them in turn
+                if pick is None and f.get("required"):
+                    out.unknown.append(label)
+                elif pick is not None and not (isinstance(f.get("value"), str) and norm(f["value"]) in map(norm, wants)):
+                    out.items.append(Item(f, [pick] if f["kind"] == "checkbox" else pick, "fact"))
                 continue
             if _HEARD.search(label) and (value in (UNKNOWN, "", None) or (opts_ := f.get("options")) and
                                           best_option(value, opts_) is None):

@@ -35,6 +35,7 @@ education:
     aliases: [UMich]                        # other names, so "UMich-only" roles aren't filtered out / 学校别名
     degree: M.S. in Computer Science
     level: master                           # master | bachelor | phd | associate
+    # field_alternatives: [Data Science, Statistics]   # optional: majors to pick, in order, when a list lacks yours
     start: "2026-09"
     end: "2028-05"                          # expected graduation / 预计毕业
     expected: true                          # still studying here / 在读
@@ -53,6 +54,9 @@ availability: Summer 2027 (May/June 2027)
 work_authorization:
   authorized_to_work_in_us: true
   requires_sponsorship_now_or_future: true   # true: postings that say "no sponsorship" are skipped / 需要担保时跳过不担保的岗位
+  # requires_sponsorship_now: false          # optional: questions only about right now / this internship (F-1 on CPT)
+  # requires_sponsorship_undated: false      # optional: "Will you require sponsorship?" with no time given, read as about this job
+  # ask_future_sponsorship: true             # optional: stop at "now or in the future" questions; you answer them yourself
   us_citizen_or_permanent_resident: false    # false: roles requiring citizenship / clearance are skipped
   permanent_or_indefinite: false             # "authorized to work permanently / indefinitely?" / 是否有永久工作许可
   visa_status: F-1 student
@@ -74,6 +78,7 @@ eeo:
 
 defaults:
   how_did_you_hear: Online job board / GitHub
+  # how_did_you_hear_options: [Job Board, Other]   # optional: the only picks allowed, in order; none offered → left to you
   willing_to_relocate: "Yes"
   previously_worked_here: "No"
   salary_expectation: "Negotiable"           # every salary / pay expectation question gets this / 所有期望薪资题都填这个

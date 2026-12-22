@@ -48,6 +48,29 @@ def degree_level(edu: dict) -> str:
     return "other"
 
 
+def bachelor_kind(p: dict | None = None) -> str:
+    """engineering | science | other: what the applicant's own bachelor's degree is called, so a list offering both
+    "Bachelor of Engineering" and "Bachelor of Science" gets the real one."""
+    d = next((str(e.get("degree", "")).lower() for e in (p or profile())["education"] if degree_level(e) == "bachelor"), "")
+    if re.search(r"bachelor of engineering|\bb\.?\s?(eng|e)\b", d):
+        return "engineering"
+    return "science" if re.search(r"bachelor of science|\bb\.?\s?sc?\b", d) else "other"
+
+
+def major_alternatives(field: str) -> list[str]:
+    """profile education[].field_alternatives of the degree that names this field: what to pick, in order, when a
+    form's list lacks the major itself."""
+    want = " ".join(str(field or "").lower().split())
+    return next((list(e["field_alternatives"]) for e in profile()["education"]
+                 if want and e.get("field_alternatives") and want in str(e.get("degree", "")).lower()), [])
+
+
+def heard_options() -> list[str]:
+    """profile defaults.how_did_you_hear_options: the only picks allowed for "how did you hear about us", in order.
+    Empty: any neutral option, else the first one."""
+    return list((profile().get("defaults") or {}).get("how_did_you_hear_options") or [])
+
+
 def applicant_level(p: dict | None = None) -> str:
     """The degree the applicant is studying for now (the first education entry)."""
     edu = (p or profile())["education"]

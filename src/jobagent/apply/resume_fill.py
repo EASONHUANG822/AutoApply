@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import re
 
-from .forms import CHOICE_KINDS, best_option, norm
+from .. import config
+from .forms import CHOICE_KINDS, best_option, norm, strict_option
 
 _MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
            "November", "December"]
@@ -41,6 +42,17 @@ _DEGREE_WORDS = {
                  "BEng", "BE", "B.S.", "BS"],   # some lists use abbreviations only (Wawa: A.A. / B.S. / M.S.; JM Family: BE)
     "phd": ["Doctor of Philosophy", "Doctorate", "PhD", "Ph.D."],
 }
+_BACHELOR_GENERAL = ["Bachelor's Degree", "Bachelor's", "Bachelors", "Bachelor"]
+
+
+def degree_words(level: str | None) -> list[str]:
+    """What a list may call the applicant's degree of this level, the resume's own name for it first."""
+    kind = config.bachelor_kind() if level == "bachelor" else "engineering"
+    if kind == "science":
+        return ["Bachelor of Science", *_BACHELOR_GENERAL, "B.S.", "BS", "B.Sc.", "BSc"]
+    if kind == "other":
+        return _BACHELOR_GENERAL
+    return _DEGREE_WORDS.get(level, [])
 
 
 # a degree of the right level that names another field: not the B.Eng. / M.S. (Jain Global: "Bachelor of Arts (BA)";
@@ -131,9 +143,15 @@ def _edu_value(f: dict, base: str, school: dict):
         return school.get("school")
     if _EDU["degree"].match(base):
         same_field = {**f, "options": [o for o in f.get("options") or [] if not OTHER_FIELD.search(norm(o))]}
-        return _choice(same_field, _DEGREE_WORDS.get(school.get("level"), []) + [school.get("degree", "")])
+        return _choice(same_field, degree_words(school.get("level")) + [school.get("degree", "")])
     if _EDU["field"].match(base):
-        return _choice(f, [school.get("field", "")]) if school.get("field") else None
+        if not (field := school.get("field")):
+            return None
+        if (alts := config.major_alternatives(field)):  # the applicant's own order; never a "closest" major from the LLM
+            opts = f.get("options") or []
+            return best_option(field, opts, fuzzy=False) or next(
+                (o for o in (strict_option(a, opts) for a in alts) if o), field)
+        return _choice(f, [field])
     if _EDU["gpa"].match(base):
         return re.sub(r"\s*/.*$", "", school.get("gpa") or "") or None   # "3.70/4.00" → "3.70"
     if _EDU["start_month"].match(base) and start:

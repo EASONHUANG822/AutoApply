@@ -63,6 +63,9 @@ applying:
   # true: fill work experience / education / skills straight from config/resumes/*.yaml (`jobagent resume parse`);
   # false: the LLM reads the resume for them.
   structured_resume: false
+  # true: add every resume skill to Workday's skills box (slower, one search each); false: leave an optional box alone
+  # true：把简历上的技能逐个填进 Workday 的技能框（较慢）；false：选填的技能框留空
+  workday_skills: false
   # Companies you applied to outside the agent (not in applications.csv): their new postings are listed for you to
   # decide instead of being applied to. / 你在 agent 之外投过的公司：新岗位不自动投，列进手动清单让你决定。
   hold_companies: []

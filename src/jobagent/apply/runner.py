@@ -230,7 +230,7 @@ def _match_education_to_schools(page: Page, adapter: Adapter, row, ctx: ApplyCon
     fixes = {**answers._education_by_school(fields, row), **answers._experience_by_company(fields, row)}
     for f_id, it in fixes.items():
         err = forms.fill_field(page, it.field, it.value, lambda v: None)
-        if err and forms.norm(it.field.get("label")) == "field of study":
+        if err and forms.norm(it.field.get("label")) == "field of study" and not config.major_alternatives(str(it.value)):
             # the list may lack the major (RBC has no "Artificial Intelligence"): the nearest broader field
             for broader in ("Computer Science", "Computer Engineering", "Engineering"):
                 page.keyboard.press("Escape")

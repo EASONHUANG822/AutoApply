@@ -12,8 +12,47 @@ It answers only from facts you give it, it stops before Submit until you allow r
 
 ---
 
+## Results so far
+
+**From opening the application to a finished, checked form took 46–91 seconds each time, always under 2 minutes.** Three real Summer 2027 internship applications have been filled in completely and passed the pre-submit audit. Only the Submit click is left.
+
+| Form | Answers in the latest run | Time of the 3 runs that passed | Stopped at |
+|---|---|---|---|
+| Greenhouse form A | 23 | 46, 52, 74 s | before Submit |
+| Greenhouse form B | 28 | 78, 81, 91 s | before Submit |
+| Workday, multi-step | 25 | 73, 75, 77 s | Review page, before Submit |
+
+<table>
+<tr><th>Greenhouse: filled in, stopped before Submit</th><th>Workday: on the Review page, stopped before Submit</th></tr>
+<tr>
+<td valign="top"><img src="docs/images/greenhouse-dry-run.png" width="420" alt="A filled-in Greenhouse application with personal details covered; the Submit application button has not been clicked"></td>
+<td valign="top"><img src="docs/images/workday-dry-run.png" width="420" alt="The Workday Review page with the first four steps complete and personal details covered; the Submit button has not been clicked"></td>
+</tr>
+</table>
+
+The screenshots are from real dry runs and are shortened. Personal details and company names are covered.
+
+<sub>How this was measured: December 21, 2026, on one Mac, with `gpt-6-luna` and one browser at a time. Times come from the run log, from opening the job to passing the audit. The table shows the 9 runs that passed; runs that failed while the setup was being debugged are left out. The 3 Workday runs used an existing account and a saved draft, so a first sign-up takes longer. Nothing has been submitted for real yet.</sub>
+
+## How it compares
+
+| | This version | [AIHawk](https://github.com/feder-cr/Jobs_Applier_AI_Agent) | [ApplyPilot](https://github.com/Pickle-Pixel/ApplyPilot) | [claude-apply](https://github.com/LeoLaborie/claude-apply) | [Simplify Copilot](https://simplify.jobs/copilot) |
+|---|---|---|---|---|---|
+| Type | Local CLI, open source | Local app, open source | Local CLI, open source | Claude Code commands, open source | Browser extension, free |
+| Time per application | **46–91 seconds** (3 forms, dry runs only) | [3–27 minutes](https://github.com/feder-cr/Jobs_Applier_AI_Agent/blob/main/docs/sites.md) (many sites) | Not published | Not published | Not published |
+| Fills Workday | ✅ Up to the Review page | ✅ | ✅ | ⚠️ README says not yet; the repo has a playbook for it | ✅ |
+| Fills forms on a Mac | ✅ | ❌ Finds and scores jobs only | Not stated | ✅ | ✅ In the browser |
+| Who submits | Stops before Submit by default; submits if you allow it | Submits the jobs you picked; has a dry run | Submits; has a dry run | Submits | You do |
+| Checks the filled form before Submit | ✅ Reads the page back, checks by rule, then with a separate LLM call | Not stated | ✅ [The AI that filled it reviews it](https://github.com/Pickle-Pixel/ApplyPilot/blob/main/src/applypilot/apply/prompt.py) | Checks each field as it is filled | You check |
+| Required question your facts don't answer | Stops and lists it for you | [No longer stops for it](https://github.com/feder-cr/Jobs_Applier_AI_Agent/blob/main/docs/sites.md) | [Legal facts from your profile only; says Yes to skills in your field](https://github.com/Pickle-Pixel/ApplyPilot/blob/main/src/applypilot/apply/prompt.py) | Stops and asks you | You fill it in |
+| CAPTCHA | Never solved; left to you | Clicks checkboxes, doesn't solve puzzles | Optional third-party solver | Stops and asks you | Not stated |
+
+<sub>Details of the other tools come from their public pages and source code on December 21, 2026. We haven't tested them; "not stated" means we didn't find it there. Everyone measured different forms, so compare times only loosely. Some of these tools cover more sites and have confirmed real submissions.</sub>
+
 ## Contents
 
+- [Results so far](#results-so-far)
+- [How it compares](#how-it-compares)
 - [Quick start](#quick-start)
 - [What it does](#what-it-does)
 - [Supported application systems](#supported-application-systems)

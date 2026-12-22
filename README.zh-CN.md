@@ -12,8 +12,47 @@
 
 ---
 
+## 目前的成果
+
+**从打开网申页面到填完、核对完，每份用时 46–91 秒，都不到 2 分钟。** 三个真实的 2027 暑期实习申请表都已完整填好，通过了提交前总核对，只差点 Submit。
+
+| 申请表 | 最近一次填写的项数 | 通过核对的 3 次用时 | 停在哪里 |
+|---|---|---|---|
+| Greenhouse 表单 A | 23 | 46、52、74 秒 | Submit 按钮前 |
+| Greenhouse 表单 B | 28 | 78、81、91 秒 | Submit 按钮前 |
+| Workday 多步表单 | 25 | 73、75、77 秒 | Review 页，Submit 按钮前 |
+
+<table>
+<tr><th>Greenhouse：填完，停在提交前</th><th>Workday：走到 Review 页，停在提交前</th></tr>
+<tr>
+<td valign="top"><img src="docs/images/greenhouse-dry-run.png" width="420" alt="填好的 Greenhouse 申请表，个人信息已打码，右下角是还没点的 Submit application 按钮"></td>
+<td valign="top"><img src="docs/images/workday-dry-run.png" width="420" alt="Workday 的 Review 页，前四步都已完成，个人信息已打码，Submit 按钮还没点"></td>
+</tr>
+</table>
+
+截图来自真实的试运行，中间有删节；个人信息和公司名已打码。
+
+<sub>怎么测的：2026-12-21，在一台 Mac 上用 `gpt-6-luna`，一次开一个浏览器。用时按运行日志算，从打开岗位到总核对通过。上表是 9 次通过的运行；调试期间没通过的不计入。Workday 的 3 次用的是已注册的账号和已保存的草稿，第一次注册会更久。还没有真实提交过。</sub>
+
+## 和同类工具对比
+
+| | 本版本 | [AIHawk](https://github.com/feder-cr/Jobs_Applier_AI_Agent) | [ApplyPilot](https://github.com/Pickle-Pixel/ApplyPilot) | [claude-apply](https://github.com/LeoLaborie/claude-apply) | [Simplify Copilot](https://simplify.jobs/copilot) |
+|---|---|---|---|---|---|
+| 形式 | 本地命令行，开源 | 本地应用，开源 | 本地命令行，开源 | Claude Code 命令，开源 | 浏览器插件，免费 |
+| 每份用时 | **46–91 秒**（3 个表单，只试运行） | [3–27 分钟](https://github.com/feder-cr/Jobs_Applier_AI_Agent/blob/main/docs/sites.md)（多种网站） | 没有公布 | 没有公布 | 没有公布 |
+| 填 Workday | ✅ 填到 Review 页 | ✅ | ✅ | ⚠️ README 写着还没支持，仓库里有操作步骤 | ✅ |
+| 在 Mac 上填表 | ✅ | ❌ 只能找岗位和打分 | 没有说明 | ✅ | ✅ 在浏览器里 |
+| 谁来提交 | 默认停在提交前；你允许后可自动提交 | 你选好岗位后自动提交，可试运行 | 自动提交，可试运行 | 自动提交 | 你自己提交 |
+| 提交前核对填好的内容 | ✅ 读回页面，先按规则查，再由单独一次 LLM 调用核对 | 没有说明 | ✅ [填表的 AI 自己复查](https://github.com/Pickle-Pixel/ApplyPilot/blob/main/src/applypilot/apply/prompt.py) | 每一项填完时检查 | 你自己检查 |
+| 资料里没有答案的必填题 | 停下，列出来问你 | [不再因此停下](https://github.com/feder-cr/Jobs_Applier_AI_Agent/blob/main/docs/sites.md) | [身份类只按资料答；同领域的技能题答 Yes](https://github.com/Pickle-Pixel/ApplyPilot/blob/main/src/applypilot/apply/prompt.py) | 停下，问你 | 你自己填 |
+| 验证码 | 从不代做，交给你 | 会点勾选框，不解图片题 | 可选接入第三方代解服务 | 停下，交给你 | 没有说明 |
+
+<sub>其他工具的内容来自它们 2026-12-21 的公开说明和源码，我们没有实际测试；“没有说明”是指在那里没找到。各家测的表单不同，用时只能粗略参考。其中有些工具支持的网站更多，也有真实提交的记录。</sub>
+
 ## 目录
 
+- [目前的成果](#目前的成果)
+- [和同类工具对比](#和同类工具对比)
 - [快速开始](#快速开始)
 - [功能](#功能)
 - [支持的招聘系统](#支持的招聘系统)

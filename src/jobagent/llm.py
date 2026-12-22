@@ -145,7 +145,7 @@ class LLM:
                         model=s.model,
                         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
                         response_format={"type": "json_object"},
-                        max_tokens=max_tokens,
+                        max_completion_tokens=max_tokens,  # OpenAI's newer models reject max_tokens (gpt-6-luna)
                         temperature=s.temperature,
                     )
                 except RateLimitError:
